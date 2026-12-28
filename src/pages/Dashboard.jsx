@@ -5,6 +5,7 @@ import { useAuth, useData, useNow } from '../context/AppContext';
 import { Avatar, Empty, PageHeader, Stat, TatBadge, TypeChip } from '../components/ui';
 import Icon from '../components/Icon';
 import { caseStatus, caseTat } from '../utils/tat';
+import { isShareLate } from '../utils/share';
 import { fmtDate, fmtLongDate } from '../utils/format';
 import { isBirthday } from '../utils/birthday';
 import CheckInCard from '../components/CheckInCard';
@@ -26,6 +27,7 @@ export default function Dashboard() {
   const inTat = enriched.filter((x) => x.tat.state === 'IN_TAT');
   const outTat = enriched.filter((x) => x.tat.state === 'OUT_OF_TAT').sort((a, b) => b.tat.overdue - a.tat.overdue);
   const qa = enriched.filter((x) => x.status === 'QA_PENDING');
+  const lateShares = open.filter((x) => x.c.legs.some((l) => isShareLate(l, now)));
   const monthStart = new Date(now);
   monthStart.setDate(1);
   monthStart.setHours(0, 0, 0, 0);
@@ -87,6 +89,12 @@ export default function Dashboard() {
         <Stat label="Awaiting QA status" value={qa.length} tone="yellow" icon="shield" foot="Executive submitted" onClick={() => navigate('/cases?tab=qa')} />
         <Stat label="Closed this month" value={closedMonth.length} tone="ink" icon="checkCircle" foot="Reports ready for bank" onClick={() => navigate('/cases?tab=closed')} />
       </div>
+
+      {isAdmin && lateShares.length > 0 && (
+        <Link to="/cases?tab=shared" className="alert alert-red">
+          <Icon name="share" size={16} /> {lateShares.length} shared case{lateShares.length > 1 ? 's' : ''} not started in time. Reassign to another person.
+        </Link>
+      )}
 
       {isAdmin && <RetentionCard />}
 

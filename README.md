@@ -34,6 +34,8 @@ the OL `kavya@reliable.in / Demo@123`. In dev the login page has quick-fill butt
 | Banks | add / edit | view |
 | Operational leads | add / edit | — |
 | Field executives | add / edit | view |
+| Third persons (Share Case) — add with name, email, mobile; send login on WhatsApp | add / edit | — |
+| Shared cases — tab on Cases, late ones flagged; move to another third person from the case | ✓ | view |
 | `/feedback/:token` — public customer feedback page (no login) | | |
 
 **Combined cases:** a case holds `legs[]` — one per verification/location, each with its own
