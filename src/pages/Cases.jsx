@@ -5,6 +5,7 @@ import { Empty, PageHeader, Pill, Segmented, TatBadge, TypeChip } from '../compo
 import Icon from '../components/Icon';
 import { OUTCOMES, TAT_TYPES, TYPE_LIST } from '../config/verification';
 import { CASE_STATUS, caseStatus, caseTat } from '../utils/tat';
+import { doneByThird, isShareLate, isShareOpen } from '../utils/share';
 import { fmtDate, fmtTime } from '../utils/format';
 import { downloadMis } from '../utils/mis';
 
@@ -13,6 +14,7 @@ const TABS = [
   { value: 'in-tat', label: 'In process' },
   { value: 'out-of-tat', label: 'Pending · out of TAT' },
   { value: 'qa', label: 'QA pending' },
+  { value: 'shared', label: 'Shared' },
   { value: 'closed', label: 'Closed' },
 ];
 
@@ -21,6 +23,7 @@ const matchTab = (tab, x) =>
   (tab === 'in-tat' && x.tat.state === 'IN_TAT') ||
   (tab === 'out-of-tat' && x.tat.state === 'OUT_OF_TAT') ||
   (tab === 'qa' && x.status === 'QA_PENDING') ||
+  (tab === 'shared' && x.c.legs.some(isShareOpen)) ||
   (tab === 'closed' && x.status === 'CLOSED');
 
 export default function Cases() {
@@ -57,6 +60,11 @@ export default function Cases() {
   const visible = rows
     .filter((x) => matchTab(tab, x))
     .sort((a, b) => {
+      // on the Shared tab, the ones to reassign come first
+      if (tab === 'shared') {
+        const late = (x) => Number(x.c.legs.some((l) => isShareLate(l, now)));
+        if (late(a) !== late(b)) return late(b) - late(a);
+      }
       // overdue first (most overdue on top), then newest
       if (a.tat.state === 'OUT_OF_TAT' && b.tat.state !== 'OUT_OF_TAT') return -1;
       if (b.tat.state === 'OUT_OF_TAT' && a.tat.state !== 'OUT_OF_TAT') return 1;
@@ -187,7 +195,12 @@ export default function Cases() {
                       </td>
                       <td className="small">
                         {c.legs.map((l) => (
-                          <div key={l.id}>{execById[l.executiveId]?.name || '—'}</div>
+                          <div key={l.id}>
+                            {execById[l.executiveId]?.name || '—'}
+                            {isShareOpen(l) && <div className="muted">shared with {l.share.to.name}</div>}
+                            {doneByThird(l) && <div className="muted">done by {doneByThird(l)}</div>}
+                            {isShareLate(l, now) && <Pill tone="red">Not started in time</Pill>}
+                          </div>
                         ))}
                       </td>
                       <td>

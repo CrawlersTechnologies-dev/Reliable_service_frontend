@@ -72,8 +72,9 @@ export default function App() {
             <Route path="/attendance" element={<Attendance />} />
             <Route path="/discussion" element={<Discussion />} />
             <Route path="/banks" element={<AdminOnly><Banks /></AdminOnly>} />
-            <Route path="/team/leads" element={<AdminOnly><Team role="OL" /></AdminOnly>} />
-            <Route path="/team/executives" element={<AdminOnly><Team role="EXECUTIVE" /></AdminOnly>} />
+            <Route path="/team/leads" element={<AdminOnly><Team key="OL" role="OL" /></AdminOnly>} />
+            <Route path="/team/executives" element={<AdminOnly><Team key="EXECUTIVE" role="EXECUTIVE" /></AdminOnly>} />
+            <Route path="/team/third-persons" element={<AdminOnly><Team key="THIRD_PERSON" role="THIRD_PERSON" /></AdminOnly>} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

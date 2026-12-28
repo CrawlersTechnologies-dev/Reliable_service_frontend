@@ -127,6 +127,8 @@ export const cases = {
     return result;
   },
   reassign: async (caseId, legId, executiveId) => (await request('PATCH', `/api/cases/${caseId}/legs/${legId}/assign`, { body: { executiveId } })).case,
+  // admin: move a shared visit to another third person ('' = back to its officer)
+  reshare: async (caseId, legId, thirdPersonId) => (await request('PATCH', `/api/cases/${caseId}/legs/${legId}/share`, { body: { thirdPersonId } })).case,
   setDocument: async (caseId, legId, body) => (await request('PATCH', `/api/cases/${caseId}/legs/${legId}/document`, { body })).case,
   setOutcome: async (caseId, data) => (await request('POST', `/api/cases/${caseId}/outcome`, { body: data })).case,
   // why the case crossed its TAT ('' clears it)

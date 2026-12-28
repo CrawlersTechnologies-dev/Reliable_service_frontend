@@ -1,5 +1,6 @@
 // Master MIS — every case with all its details, downloaded as an Excel (.xlsx) file.
 import { OUTCOMES, VISIT_RESULTS, reportLabel, typeOf } from '../config/verification';
+import { doneByThird } from './share';
 import { buildRemarks } from './remarks';
 import { caseStatus, caseSubmittedAt, caseTat, CASE_STATUS, fmtDuration } from './tat';
 import { downloadXlsx } from './xlsx';
@@ -29,7 +30,7 @@ export const MIS_HEADER = [
   'PAN', 'Dedupe check', 'Customer profile', 'DSA / DST', 'DSA / DST name',
   'Verification types', 'Field executives', 'Location', 'Sub-location', 'KMS', 'Visit result', 'TAT type', 'Deadline', 'Holiday days',
   'Field completed', 'TAT status', 'Delay', 'Delay reason', 'Re-work count', 'Case status', 'Final status',
-  'Final status by', 'Final status on', 'Combined remarks', 'Customer rating',
+  'Final status by', 'Final status on', 'Combined remarks', 'Customer rating', 'Done by third person',
 ];
 
 // Location = "From" place, Sub-location = "To" place, KMS = distance (total of all visits)
@@ -99,6 +100,7 @@ export function misRows(cases, bankById, execById) {
       d(c.outcomeAt),
       combinedRemarks(c),
       num(c.feedback?.rating),
+      [...new Set(c.legs.map(doneByThird).filter(Boolean))].join(', '),
     ];
   });
 }

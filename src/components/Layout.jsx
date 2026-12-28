@@ -22,8 +22,13 @@ const NAV = [
   ] },
   { group: 'Masters', items: [
     { to: '/banks', label: 'Banks', icon: 'bank', adminOnly: true },
+  ] },
+  { group: 'Back-end team', items: [
     { to: '/team/leads', label: 'Operational leads', icon: 'users', adminOnly: true },
+  ] },
+  { group: 'Field team', items: [
     { to: '/team/executives', label: 'Field executives', icon: 'badge', adminOnly: true },
+    { to: '/team/third-persons', label: 'Third persons', icon: 'share', adminOnly: true },
   ] },
 ];
 

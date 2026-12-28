@@ -2,13 +2,14 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import * as api from '../api';
 import { fileUrl } from '../api';
-import { useData, useNow, useToast } from '../context/AppContext';
+import { useAuth, useData, useNow, useToast } from '../context/AppContext';
 import { Avatar, Empty, Field, Modal, PageHeader, Pill, Stars, TatBadge, TypeChip } from '../components/ui';
 import Icon from '../components/Icon';
 import TatReason from '../components/TatReason';
 import CaseInfoFields, { caseInfoRows, infoFromCase, infoPayload, validateInfo } from '../components/CaseInfoFields';
 import { DOC_HOLDER_RELATIONS, DECLARATION_QUESTIONS, OUTCOMES, QA_PARAMS, TAT_TYPES, VISIT_RESULTS, typeOf } from '../config/verification';
 import { CASE_STATUS, LEG_STATUS, caseStatus, caseSubmittedAt, caseTat, deadlineOf, legTat } from '../utils/tat';
+import { doneByThird, isShareLate, isShareOpen } from '../utils/share';
 import { copyText, feedbackUrl, fmtDate, fmtDateTime } from '../utils/format';
 import { directionsLink, legMapLink } from '../utils/maps';
 import { buildRemarks } from '../utils/remarks';
@@ -18,7 +19,8 @@ const DEMO_TOOLS = true; // shows "simulate executive app" buttons until the mob
 
 export default function CaseDetail() {
   const { id } = useParams();
-  const { cases, bankById, executives, execById, refresh } = useData();
+  const { isAdmin } = useAuth();
+  const { cases, bankById, executives, thirdPersons, execById, refresh } = useData();
   const toast = useToast();
   const now = useNow(15000);
   const c = cases.find((x) => x.id === id);
@@ -169,6 +171,8 @@ export default function CaseDetail() {
                 }
                 return act(() => api.cases.reassign(c.id, l.id, eid), 'Executive reassigned');
               }}
+              thirdPersons={isAdmin ? thirdPersons : null}
+              onReshare={(pid) => act(() => api.cases.reshare(c.id, l.id, pid), pid ? 'Moved to the other third person' : 'Returned to the field officer')}
               onDocument={(data) => act(() => api.cases.setDocument(c.id, l.id, data), 'Document details saved')}
               onSimulate={() => act(() => api.cases.simulateVisit(c.id, l.id), l.status === 'ASSIGNED' ? 'Visit started (demo)' : 'Visit submitted (demo)')}
               onManual={() => setManualLeg(l)}
@@ -238,7 +242,7 @@ export default function CaseDetail() {
   );
 }
 
-function LegPanel({ c, leg, index, now, exec, executives, onReassign, onDocument, onSimulate, onManual, onEdit, onRework }) {
+function LegPanel({ c, leg, index, now, exec, executives, thirdPersons, onReassign, onReshare, onDocument, onSimulate, onManual, onEdit, onRework }) {
   const [docEdit, setDocEdit] = useState(null);
   // a field visit operations took back from the executive (closed internally)
   const inOffice = !leg.internal && !leg.executiveId;
@@ -466,6 +470,33 @@ function LegPanel({ c, leg, index, now, exec, executives, onReassign, onDocument
           </select>
         )}
       </div>
+      )}
+
+      {(isShareOpen(leg) || doneByThird(leg)) && (
+        <div className="leg-exec">
+          <span className="internal-badge">
+            <Icon name="share" size={18} />
+          </span>
+          <div className="leg-exec-who">
+            <strong>{doneByThird(leg) ? `Done by ${doneByThird(leg)}` : `Shared with ${leg.share.to.name}`}</strong>
+            <span className="muted small">
+              Third person, under {exec?.name || 'the field officer'}
+              {isShareOpen(leg) && ` · by ${leg.share.by.name}, ${fmtDateTime(leg.share.at)}`}
+            </span>
+            {isShareLate(leg, now) && <Pill tone="red" icon="alert">Not started by {fmtDateTime(leg.share.actionBy)}</Pill>}
+          </div>
+          {thirdPersons && isShareOpen(leg) && !c.outcome && (
+            <select className="sm-select" value={leg.share.to.id} onChange={(e) => onReshare(e.target.value)} aria-label="Reassign shared case">
+              <option value={leg.share.to.id}>Shared: {leg.share.to.name}</option>
+              {thirdPersons
+                .filter((p) => p.status === 'Active' && p.id !== leg.share.to.id)
+                .map((p) => (
+                  <option key={p.id} value={p.id}>Reassign to {p.name}</option>
+                ))}
+              <option value="">Return to {exec?.name || 'the field officer'}</option>
+            </select>
+          )}
+        </div>
       )}
 
       {inRework && (
@@ -759,12 +790,21 @@ function Timeline({ c, execById }) {
           text: `${label[0].toUpperCase()}${label.slice(1)} moved from ${t.from?.name || 'unassigned'} to ${t.to?.name} by ${t.by?.name}`,
           tone: 'transfer',
         })),
+        ...(l.shareLog || []).map((s) => ({
+          at: s.at,
+          text: {
+            SHARED: `${s.by?.name} shared the ${label} visit with ${s.to?.name}`,
+            REASSIGNED: `${s.by?.name} moved the shared ${label} visit from ${s.from?.name} to ${s.to?.name}`,
+            ENDED: `${label[0].toUpperCase()}${label.slice(1)} visit no longer shared with ${s.from?.name} (${s.by?.name})`,
+          }[s.action],
+          tone: 'transfer',
+        })),
         l.acceptedAt && { at: l.acceptedAt, text: `${execById[l.executiveId]?.name || 'Executive'} accepted the ${label} visit${l.acceptedOnRoute ? ' (new case on route alert)' : ''}` },
-        !l.manual && l.startedAt && { at: l.startedAt, text: `${execById[l.executiveId]?.name || 'Executive'} started ${label} visit` },
+        !l.manual && l.startedAt && { at: l.startedAt, text: `${l.share?.to.name || execById[l.executiveId]?.name || 'Executive'} started ${label} visit` },
         l.submittedAt &&
           (l.manual
             ? { at: l.submittedAt, text: `${l.completedBy?.name || 'Admin / OL'} added ${label} details manually` }
-            : { at: l.submittedAt, text: `${execById[l.executiveId]?.name || 'Executive'} submitted ${label}` }),
+            : { at: l.submittedAt, text: `${doneByThird(l) ? `${doneByThird(l)} (for ${execById[l.executiveId]?.name || 'the officer'})` : execById[l.executiveId]?.name || 'Executive'} submitted ${label}` }),
       ];
     }),
     c.tatReason && { at: c.tatReason.at, text: `Out-of-TAT reason added by ${c.tatReason.by?.name}` },

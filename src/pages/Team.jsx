@@ -4,17 +4,22 @@ import { useAuth, useData, useNow, useToast } from '../context/AppContext';
 import { Avatar, Empty, Field, Modal, PageHeader, Pill, Segmented } from '../components/ui';
 import { Link } from 'react-router-dom';
 import Icon from '../components/Icon';
-import { AGENCY, BLOOD_GROUPS, EXEC_STATUS, EXEC_TYPES, PINCODE_RE, USER_STATUS } from '../config/verification';
+import { AGENCY, BLOOD_GROUPS, EXEC_STATUS, EXEC_TYPES, LOGIN_ID_RE, PINCODE_RE, USER_STATUS } from '../config/verification';
 import { isBirthday } from '../utils/birthday';
 import { caseTat } from '../utils/tat';
+import { isShareOpen } from '../utils/share';
 import { copyText, fmtDate, todayISO } from '../utils/format';
 
 const COPY = {
-  OL: { title: 'Operational leads', single: 'operational lead', designation: 'Operations', empty: { employeeId: '', name: '', mobile: '', email: '', doj: '', dob: '', pincode: '', bloodGroup: '', salary: '', relievedOn: '', status: 'Active', photo: '' } },
-  EXECUTIVE: { title: 'Field executives', single: 'field executive', designation: 'Field Executive', empty: { employeeId: '', name: '', mobile: '', email: '', altMobile: '', address: '', location: '', doj: '', dob: '', pincode: '', bloodGroup: '', execType: 'FIELD_OFFICER', companyName: 'Reliable Services', reportingManagerId: '', status: 'Active', photo: '' } },
+  OL: { title: 'Operational leads', subtitle: 'Back-end team using the web panel — can create cases and set final status', single: 'operational lead', designation: 'Operations', empty: { employeeId: '', name: '', mobile: '', email: '', doj: '', dob: '', pincode: '', bloodGroup: '', salary: '', relievedOn: '', status: 'Active', photo: '' } },
+  THIRD_PERSON: { title: 'Third persons', subtitle: 'Registered people a field officer can share a case with. They see only the cases shared with them.', single: 'third person', designation: 'Third person', empty: { name: '', email: '', mobile: '', status: 'Active' } },
+  EXECUTIVE: { title: 'Field executives', subtitle: 'Field officers using the mobile app', single: 'field executive', designation: 'Field Executive', empty: { employeeId: '', name: '', mobile: '', email: '', altMobile: '', address: '', location: '', doj: '', dob: '', pincode: '', bloodGroup: '', execType: 'FIELD_OFFICER', companyName: 'Reliable Services', reportingManagerId: '', status: 'Active', photo: '' } },
 };
 
 const STATUS_TONE = { Active: 'green', Inactive: 'slate', Suspended: 'red', Deleted: 'red' };
+
+const loginText = ({ name, email, password }, appUser) =>
+  `Hello ${name}, your Reliable Services login:\n${appUser ? 'Email' : 'Login ID'}: ${email}\nPassword: ${password}\n${appUser ? 'Sign in on the Reliable Services mobile app.' : `Sign in at ${window.location.origin}/login and change the password.`}`;
 
 // Shrinks the uploaded photo so it stays light (backend will store the original).
 function readPhoto(file) {
@@ -39,7 +44,7 @@ export default function Team({ role }) {
   const toast = useToast();
   const now = useNow(60000);
   const cfg = COPY[role];
-  const people = role === 'OL' ? data.ols : data.executives;
+  const people = { OL: data.ols, EXECUTIVE: data.executives, THIRD_PERSON: data.thirdPersons }[role];
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('');
   const [editing, setEditing] = useState(null);
@@ -54,26 +59,29 @@ export default function Team({ role }) {
       const late = caseTat(c, now).state === 'OUT_OF_TAT';
       c.legs.forEach((l) => {
         if (l.status === 'SUBMITTED') return;
-        m[l.executiveId] = m[l.executiveId] || { open: 0, late: 0 };
-        m[l.executiveId].open++;
-        if (late) m[l.executiveId].late++;
+        const who = role === 'THIRD_PERSON' ? isShareOpen(l) && l.share.to.id : l.executiveId;
+        if (!who) return;
+        m[who] = m[who] || { open: 0, late: 0 };
+        m[who].open++;
+        if (late) m[who].late++;
       });
     });
     return m;
-  }, [data.cases, now]);
+  }, [data.cases, now, role]);
 
-  const isExec = role === 'EXECUTIVE';
-  const statusOptions = isExec ? EXEC_STATUS : USER_STATUS;
-  // field executives: deleted ones are hidden unless "Deleted" is chosen in the filter
+  const isThird = role === 'THIRD_PERSON';
+  const appUser = role !== 'OL'; // signs in to the mobile app; only Active / Deleted
+  const statusOptions = appUser ? EXEC_STATUS : USER_STATUS;
+  // field team: deleted ones are hidden unless "Deleted" is chosen in the filter
   const list = people.filter(
-    (p) => (status ? p.status === status : !(isExec && p.status === 'Deleted')) && `${p.name} ${p.employeeId} ${p.mobile} ${p.location || ''}`.toLowerCase().includes(q.toLowerCase()),
+    (p) => (status ? p.status === status : !(appUser && p.status === 'Deleted')) && `${p.name} ${p.employeeId} ${p.mobile} ${p.location || ''}`.toLowerCase().includes(q.toLowerCase()),
   );
 
   const open = (p) => {
     setEditing(p || {});
-    setForm(p ? { ...cfg.empty, ...p } : { ...cfg.empty, employeeId: '', doj: todayISO() });
+    setForm(p ? { ...cfg.empty, ...p } : isThird ? cfg.empty : { ...cfg.empty, employeeId: '', doj: todayISO() });
     setErrors({});
-    if (!p) api.users.nextEmployeeId(role).then((employeeId) => setForm((f) => (f.employeeId ? f : { ...f, employeeId }))).catch(() => {});
+    if (!p && !isThird) api.users.nextEmployeeId(role).then((employeeId) => setForm((f) => (f.employeeId ? f : { ...f, employeeId }))).catch(() => {});
   };
 
   async function resetPassword() {
@@ -89,7 +97,7 @@ export default function Team({ role }) {
     try {
       const password = await api.users.resetPassword(editing.id, typed.trim());
       setEditing(null);
-      setCreds({ name: editing.name, email: editing.email, password });
+      setCreds({ name: editing.name, email: editing.email, mobile: editing.mobile, password });
     } catch (x) {
       toast(x.message, 'error');
     }
@@ -98,10 +106,17 @@ export default function Team({ role }) {
 
   function validate() {
     const e = {};
-    if (!form.employeeId.trim()) e.employeeId = 'Required';
+    if (!isThird && !form.employeeId.trim()) e.employeeId = 'Required';
     if (!form.name.trim()) e.name = 'Required';
     if (!/^\d{10}$/.test(form.mobile)) e.mobile = '10-digit mobile number';
-    if (!/^\S+@\S+\.\S+$/.test(form.email)) e.email = 'Valid email ID';
+    if (role === 'OL') {
+      const id = form.email.trim();
+      if (id ? id.length < 3 || !LOGIN_ID_RE.test(id) : editing.id) e.email = 'Letters, numbers and . _ - only, e.g. ops1@reliable';
+    } else if (!/^\S+@\S+\.\S+$/.test(form.email)) e.email = 'Valid email ID';
+    if (isThird) {
+      setErrors(e);
+      return !Object.keys(e).length;
+    }
     if (!form.doj) e.doj = 'Required';
     if (!form.dob) e.dob = 'Required';
     else if (form.dob >= todayISO()) e.dob = 'Must be in the past';
@@ -118,11 +133,11 @@ export default function Team({ role }) {
   async function save(ev) {
     ev.preventDefault();
     if (!validate()) return;
-    // field executives have only Active / Delete — older Inactive / Suspended become Active when saved
-    const payload = isExec && form.status !== 'Deleted' && form.status !== 'Active' ? { ...form, status: 'Active' } : form;
-    if (isExec && editing.id && form.status === 'Deleted' && editing.status !== 'Deleted') {
+    // the field team has only Active / Delete — older Inactive / Suspended become Active when saved
+    const payload = appUser && form.status !== 'Deleted' && form.status !== 'Active' ? { ...form, status: 'Active' } : form;
+    if (appUser && editing.id && form.status === 'Deleted' && editing.status !== 'Deleted') {
       const open = load[editing.id]?.open || 0;
-      const msg = `Delete ${editing.name}? They will not be able to log in to the app.${open ? `\n\n${open} open visit(s) are still assigned to them — transfer them to another executive.` : ''}`;
+      const msg = `Delete ${editing.name}? They will not be able to log in to the app.${open ? `\n\n${open} open visit(s) ${isThird ? 'shared with them go back to the field officer.' : 'are still assigned to them — transfer them to another executive.'}` : ''}`;
       if (!window.confirm(msg)) return;
     }
     setSaving(true);
@@ -132,7 +147,7 @@ export default function Team({ role }) {
         toast(form.status === 'Deleted' && editing.status !== 'Deleted' ? `${editing.name} deleted` : 'Details updated');
       } else {
         const { user, tempPassword } = await api.users.create({ ...payload, role });
-        setCreds({ name: user.name, email: user.email, password: tempPassword });
+        setCreds({ name: user.name, email: user.email, mobile: user.mobile, password: tempPassword });
       }
       await data.refresh();
       setEditing(null);
@@ -147,7 +162,7 @@ export default function Team({ role }) {
     <div className="page">
       <PageHeader
         title={cfg.title}
-        subtitle={role === 'EXECUTIVE' ? 'Field officers using the mobile app' : 'Operations team — can create cases and set final status'}
+        subtitle={cfg.subtitle}
         actions={
           isAdmin && (
             <button className="btn btn-primary" onClick={() => open(null)}>
@@ -163,7 +178,7 @@ export default function Team({ role }) {
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name, ID, mobile" />
         </div>
         <select value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Status">
-          <option value="">{isExec ? 'All (not deleted)' : 'All statuses'}</option>
+          <option value="">{appUser ? 'All (not deleted)' : 'All statuses'}</option>
           {statusOptions.map((s) => <option key={s}>{s}</option>)}
         </select>
       </div>
@@ -181,8 +196,8 @@ export default function Team({ role }) {
                   <th>Mobile</th>
                   <th>Email ID</th>
                   {role === 'EXECUTIVE' && <th>Location</th>}
-                  <th>Joined</th>
-                  {role === 'EXECUTIVE' && <th className="num">Open / late</th>}
+                  {!isThird && <th>Joined</th>}
+                  {appUser && <th className="num">Open / late</th>}
                   <th>Status</th>
                   {isAdmin && <th />}
                 </tr>
@@ -213,8 +228,8 @@ export default function Team({ role }) {
                     </td>
                     <td className="small">{p.email}</td>
                     {role === 'EXECUTIVE' && <td>{p.location}</td>}
-                    <td className="small">{fmtDate(p.doj)}</td>
-                    {role === 'EXECUTIVE' && (
+                    {!isThird && <td className="small">{fmtDate(p.doj)}</td>}
+                    {appUser && (
                       <td className="num">
                         {load[p.id]?.open || 0}
                         {load[p.id]?.late ? <span className="txt-red strong"> / {load[p.id].late}</span> : <span className="muted"> / 0</span>}
@@ -223,13 +238,13 @@ export default function Team({ role }) {
                     <td><Pill tone={STATUS_TONE[p.status]}>{p.status}</Pill></td>
                     {isAdmin && (
                       <td className="num nowrap">
-                        <Link
+                        {!isThird && <Link
                           className="btn btn-ghost btn-xs"
                           to={`/team/${role === 'OL' ? 'leads' : 'executives'}/${p.id}/experience-letter`}
                           title="Experience letter"
                         >
                           <Icon name="report" size={13} /> Letter
-                        </Link>
+                        </Link>}
                         <button className="btn btn-ghost btn-xs" onClick={() => open(p)}>
                           <Icon name="edit" size={13} /> Edit
                         </button>
@@ -261,7 +276,7 @@ export default function Team({ role }) {
         }
       >
         <form id="person-form" className="form-grid" onSubmit={save} noValidate>
-          <div className="photo-pick span-2">
+          {!isThird && <div className="photo-pick span-2">
             <Avatar name={form.name || '?'} photo={form.photo} size={64} />
             <label className="btn btn-ghost btn-sm">
               <Icon name="upload" size={14} /> {form.photo ? 'Change photograph' : 'Upload photograph'}
@@ -280,18 +295,23 @@ export default function Team({ role }) {
             {form.photo && (
               <button type="button" className="link-btn small" onClick={() => setForm((f) => ({ ...f, photo: '' }))}>Remove</button>
             )}
-          </div>
-          <Field label="Employee / user ID" required error={errors.employeeId}>
+          </div>}
+          {!isThird && <Field label="Employee / user ID" required error={errors.employeeId}>
             <input value={form.employeeId} onChange={set('employeeId')} disabled={!!editing?.id} />
-          </Field>
+          </Field>}
           <Field label="Full name" required error={errors.name}>
             <input value={form.name} onChange={set('name')} />
           </Field>
           <Field label="Mobile number" required error={errors.mobile}>
             <input inputMode="numeric" maxLength={10} value={form.mobile} onChange={set('mobile')} />
           </Field>
-          <Field label="Email ID" required error={errors.email} hint={!editing?.id ? 'Login details are sent here' : undefined}>
-            <input type="email" value={form.email} onChange={set('email')} />
+          <Field
+            label={role === 'OL' ? 'Email or login ID' : 'Email ID'}
+            required={role !== 'OL' || !!editing?.id}
+            error={errors.email}
+            hint={role === 'OL' ? `Real email or company-style ID, e.g. ops1@reliable.${editing?.id ? '' : ' Leave blank to generate one.'}` : 'Used to sign in to the mobile app'}
+          >
+            <input type={role === 'OL' ? 'text' : 'email'} value={form.email} onChange={set('email')} />
           </Field>
           {role === 'EXECUTIVE' && (
             <>
@@ -315,6 +335,7 @@ export default function Team({ role }) {
               </Field>
             </>
           )}
+          {!isThird && <>
           <Field label="Designation">
             <input value={role === 'EXECUTIVE' ? (form.execType === 'SAMPLER' ? 'Sampler' : 'Field Executive') : cfg.designation} disabled />
           </Field>
@@ -348,8 +369,9 @@ export default function Team({ role }) {
           >
             <input inputMode="numeric" maxLength={6} value={form.pincode} onChange={set('pincode')} placeholder="580021" />
           </Field>
-          {isExec ? (
-            <Field label="Status" hint={form.status === 'Deleted' ? 'Deleted executives cannot log in and are hidden from the list.' : undefined}>
+          </>}
+          {isThird && !editing?.id ? null : appUser ? (
+            <Field label="Status" hint={form.status === 'Deleted' ? 'Deleted people cannot log in and are hidden from the list.' : undefined}>
               <Segmented
                 value={form.status === 'Deleted' ? 'Deleted' : 'Active'}
                 onChange={(v) => setForm((f) => ({ ...f, status: v }))}
@@ -379,21 +401,24 @@ export default function Team({ role }) {
           <div className="created">
             <p>
               Share these with <strong>{creds.name}</strong>. The password is shown only once.{' '}
-              {role === 'EXECUTIVE'
-                ? 'Field executives cannot change it themselves — only the admin can set a new one (Edit → Reset password).'
+              {appUser
+                ? 'They cannot change it themselves — only the admin can set a new one (Edit → Reset password).'
                 : 'They should change it after signing in.'}
             </p>
             <div className="feedback-box">
-              <span className="field-label">Email ID</span>
+              <span className="field-label">{role === 'OL' ? 'Login ID' : 'Email ID'}</span>
               <div className="copy-row"><input readOnly value={creds.email} onFocus={(e) => e.target.select()} /></div>
-              <span className="field-label">{role === 'EXECUTIVE' ? 'Password' : 'Temporary password'}</span>
+              <span className="field-label">{appUser ? 'Password' : 'Temporary password'}</span>
               <div className="copy-row">
                 <input readOnly value={creds.password} onFocus={(e) => e.target.select()} />
-                <button className="btn btn-dark btn-sm" onClick={async () => toast((await copyText(`Email: ${creds.email}\nPassword: ${creds.password}`)) ? 'Copied' : 'Could not copy')}>
+                <button className="btn btn-dark btn-sm" onClick={async () => toast((await copyText(loginText(creds, appUser))) ? 'Copied' : 'Could not copy')}>
                   <Icon name="copy" size={15} /> Copy
                 </button>
+                <a className="btn btn-ghost btn-sm" target="_blank" rel="noreferrer" href={`https://wa.me/91${creds.mobile}?text=${encodeURIComponent(loginText(creds, appUser))}`}>
+                  <Icon name="whatsapp" size={15} /> WhatsApp
+                </a>
               </div>
-              <span className="field-hint">{role === 'EXECUTIVE' ? 'Executives sign in on the mobile app.' : 'Sign in at the admin panel login page.'}</span>
+              <span className="field-hint">{appUser ? 'They sign in on the mobile app only.' : 'Sign in at the admin panel login page.'}</span>
             </div>
           </div>
         )}

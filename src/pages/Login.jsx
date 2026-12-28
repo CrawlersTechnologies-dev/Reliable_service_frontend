@@ -60,8 +60,8 @@ export default function Login() {
         <form className="login-form" onSubmit={submit}>
           <h2>Sign in</h2>
           <p className="muted">Admin and operational lead accounts.</p>
-          <Field label="Email ID">
-            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" required />
+          <Field label="Email or login ID">
+            <input value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" required />
           </Field>
           <Field label="Password">
             <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required />

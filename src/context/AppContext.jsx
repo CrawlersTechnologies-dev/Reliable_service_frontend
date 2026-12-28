@@ -22,18 +22,19 @@ export function AuthProvider({ children }) {
 
 export function DataProvider({ children }) {
   const { user } = useContext(AuthCtx);
-  const [state, setState] = useState({ banks: [], ols: [], executives: [], cases: [], logins: [], ready: false, error: '' });
+  const [state, setState] = useState({ banks: [], ols: [], executives: [], thirdPersons: [], cases: [], logins: [], ready: false, error: '' });
 
   const refresh = useCallback(async () => {
     try {
-      const [banks, ols, executives, cases, logins] = await Promise.all([
+      const [banks, ols, executives, thirdPersons, cases, logins] = await Promise.all([
         api.banks.list(),
         user?.role === 'ADMIN' ? api.users.list('OL') : Promise.resolve([]),
         api.users.list('EXECUTIVE'),
+        user?.role === 'ADMIN' ? api.users.list('THIRD_PERSON') : Promise.resolve([]),
         api.cases.list(),
         api.logins.list(),
       ]);
-      setState({ banks, ols, executives, cases, logins, ready: true, error: '' });
+      setState({ banks, ols, executives, thirdPersons, cases, logins, ready: true, error: '' });
     } catch (e) {
       setState((s) => ({ ...s, error: e.message }));
     }
